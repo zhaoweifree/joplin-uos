@@ -68,8 +68,10 @@ const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
 pkg.build.linux = pkg.build.linux || {};
 pkg.build.deb = pkg.build.deb || {};
 
-// UOS package identity and filename.
-pkg.build.deb.packageName = 'joplin-uos';
+// Use the same Debian package name as upstream Joplin. Using a different
+// name made dpkg treat it as a separate package and refuse to overwrite
+// files owned by the installed `joplin` package.
+pkg.build.deb.packageName = 'joplin';
 pkg.build.linux.artifactName = 'Joplin-${version}-uos1070-arm64.${ext}';
 
 // Only build a native arm64 .deb.
@@ -102,8 +104,8 @@ sha_path="${deb_path}.sha256"
 pkg_name=$(dpkg-deb -f "$deb_path" Package)
 pkg_arch=$(dpkg-deb -f "$deb_path" Architecture)
 
-if [ "$pkg_name" != "joplin-uos" ]; then
-	echo "Error: expected package name 'joplin-uos', got '$pkg_name'" >&2
+if [ "$pkg_name" != "joplin" ]; then
+	echo "Error: expected package name 'joplin', got '$pkg_name'" >&2
 	exit 1
 fi
 
