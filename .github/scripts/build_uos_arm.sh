@@ -39,9 +39,14 @@ export npm_config_arch=arm64
 export npm_config_target_arch=arm64
 
 # Native modules fail to build for the host Node ABI on arm64. Skip install
-# scripts, build the workspace outputs explicitly, then rebuild native modules
-# for Electron/arm64 via `yarn dist` below.
+# scripts, then rebuild native modules for Electron/arm64 BEFORE building the
+# workspace: esbuild resolves keytar.node during bundling, so rebuilding only
+# inside `yarn dist` would be too late.
 retry 5 15 env YARN_ENABLE_SCRIPTS=0 yarn install
+
+cd "$DESKTOP_DIR"
+retry yarn electronRebuild
+cd "$ROOT_DIR"
 retry yarn gulp build
 
 cd "$DESKTOP_DIR"
