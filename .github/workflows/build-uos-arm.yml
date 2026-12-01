@@ -1,7 +1,14 @@
 name: Build UOS 1070 ARM64
 
 on:
+  # Manual run without a tag only uploads a workflow artifact.
+  # Supplying `tag` builds and publishes that release.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'UOS tag to build and publish, e.g. uos-v3.8.5'
+        required: false
+        type: string
   push:
     tags:
       # Example: uos-v3.8.5
@@ -11,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: uos-1070-arm64-${{ github.ref }}
+  group: uos-1070-arm64-${{ inputs.tag || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +30,8 @@ jobs:
       BUILD_SEQUENCIAL: 1
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup build environment
         uses: ./.github/workflows/shared/setup-build-environment
@@ -41,19 +50,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Tag pushes create/update a GitHub release with the UOS package.
-      # Manual runs only upload a workflow artifact.
+      # Tag pushes and dispatched builds with a `tag` input create/update a
+      # GitHub release. Plain manual runs only upload a workflow artifact.
       - name: Publish UOS package to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/uos-v')
+        if: startsWith(github.ref, 'refs/tags/uos-v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
-            gh release create "${GITHUB_REF_NAME}" \
-              --title "Joplin UOS 1070 ARM64 ${GITHUB_REF_NAME}" \
+          gh release view "${RELEASE_TAG}" >/dev/null 2>&1 || \
+            gh release create "${RELEASE_TAG}" \
+              --title "Joplin UOS 1070 ARM64 ${RELEASE_TAG}" \
               --generate-notes
 
-          gh release upload "${GITHUB_REF_NAME}" \
+          gh release upload "${RELEASE_TAG}" \
             "${{ steps.build.outputs.deb }}" \
             "${{ steps.build.outputs.sha256 }}" \
             --clobber

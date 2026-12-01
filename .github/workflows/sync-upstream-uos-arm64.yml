@@ -1,0 +1,113 @@
+name: Sync upstream and build UOS 1070 ARM64
+
+on:
+  schedule:
+    # Check for a new upstream version every 6 hours.
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream-uos-arm64
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync laurent22/joplin version tag
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REPO: laurent22/joplin
+      FORK_BRANCH: dev
+    steps:
+      - name: Checkout fork branch
+        uses: actions/checkout@v6
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Find latest upstream version tag
+        id: upstream
+        run: |
+          set -euo pipefail
+
+          tags="$(git ls-remote --tags "https://github.com/${UPSTREAM_REPO}.git" 'refs/tags/v*' \
+            | awk '{print $2}' \
+            | sed -E 's#\^\{\}$##; s#^refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+
+          tag="$(printf '%s\n' "$tags" | sed '/^$/d' | sort -V | tail -n 1)"
+          if [ -z "$tag" ]; then
+            echo "No upstream version tag found" >&2
+            exit 1
+          fi
+
+          version="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Latest upstream tag: $tag"
+
+      - name: Merge upstream tag and update UOS tag
+        id: sync
+        env:
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+          UOS_TAG: uos-v${{ steps.upstream.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin "$FORK_BRANCH" --tags
+          git checkout -B "$FORK_BRANCH" "origin/$FORK_BRANCH"
+
+          # Keep the custom UOS CI files by merging the upstream release tag
+          # into the fork branch instead of hard-resetting to upstream.
+          git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" \
+            "+refs/tags/${UPSTREAM_TAG}:refs/tags/upstream-${UPSTREAM_TAG}"
+
+          before="$(git rev-parse HEAD)"
+          git merge --no-edit --no-ff "upstream-${UPSTREAM_TAG}" \
+            -m "chore: sync upstream ${UPSTREAM_TAG}"
+          after="$(git rev-parse HEAD)"
+
+          if [ "$before" != "$after" ]; then
+            git push origin "$FORK_BRANCH"
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "uos_tag=$UOS_TAG" >> "$GITHUB_OUTPUT"
+
+          uos_commit="$(git rev-list -n1 "$UOS_TAG" 2>/dev/null || true)"
+          dev_commit="$(git rev-parse HEAD)"
+
+          if [ "$uos_commit" = "$dev_commit" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "$UOS_TAG already points at $dev_commit; nothing to build"
+            exit 0
+          fi
+
+          # GitHub release assets are uploaded with --clobber, so moving the
+          # UOS tag to the synced commit simply rebuilds/updates that release.
+          git tag -d "$UOS_TAG" >/dev/null 2>&1 || true
+          git tag -a "$UOS_TAG" -m "UOS 1070 arm64 build from ${UPSTREAM_TAG}"
+          git push origin ":$UOS_TAG" >/dev/null 2>&1 || true
+          git push origin "$UOS_TAG"
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "Created $UOS_TAG at $dev_commit from ${UPSTREAM_TAG}"
+
+      - name: Dispatch UOS ARM64 build
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          UOS_TAG: ${{ steps.sync.outputs.uos_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run build-uos-arm.yml --ref dev -f tag="$UOS_TAG"
+          echo "Dispatched build-uos-arm.yml for $UOS_TAG"
