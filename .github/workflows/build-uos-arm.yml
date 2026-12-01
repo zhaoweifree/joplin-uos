@@ -1,0 +1,59 @@
+name: Build UOS 1070 ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      # Example: uos-v3.8.5
+      - 'uos-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: uos-1070-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build UOS 1070 arm64 .deb
+    runs-on: ubuntu-22.04-arm
+    env:
+      IS_CONTINUOUS_INTEGRATION: 1
+      BUILD_SEQUENCIAL: 1
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup build environment
+        uses: ./.github/workflows/shared/setup-build-environment
+
+      - name: Build UOS 1070 arm64 package
+        id: build
+        run: ./.github/scripts/build_uos_arm.sh
+
+      - name: Upload UOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: joplin-uos1070-arm64
+          path: |
+            ${{ steps.build.outputs.deb }}
+            ${{ steps.build.outputs.sha256 }}
+          if-no-files-found: error
+          retention-days: 30
+
+      # Tag pushes create/update a GitHub release with the UOS package.
+      # Manual runs only upload a workflow artifact.
+      - name: Publish UOS package to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/uos-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "Joplin UOS 1070 ARM64 ${GITHUB_REF_NAME}" \
+              --generate-notes
+
+          gh release upload "${GITHUB_REF_NAME}" \
+            "${{ steps.build.outputs.deb }}" \
+            "${{ steps.build.outputs.sha256 }}" \
+            --clobber
