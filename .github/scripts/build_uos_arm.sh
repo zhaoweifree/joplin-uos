@@ -13,7 +13,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$SCRIPT_DIR/../.."
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DESKTOP_DIR="$ROOT_DIR/packages/app-desktop"
 DIST_DIR="$DESKTOP_DIR/dist"
 PKG_JSON="$DESKTOP_DIR/package.json"
@@ -95,6 +95,10 @@ if [ -z "$deb_path" ]; then
 	exit 1
 fi
 
+# actions/upload-artifact rejects paths containing "." or ".." segments.
+deb_path="$(realpath "$deb_path")"
+sha_path="${deb_path}.sha256"
+
 pkg_name=$(dpkg-deb -f "$deb_path" Package)
 pkg_arch=$(dpkg-deb -f "$deb_path" Architecture)
 
@@ -115,15 +119,17 @@ if ! printf '%s\n' "$desktop_entry" | grep -Eq '^Exec=.*--ozone-platform=x11'; t
 	exit 1
 fi
 
-sha256sum "$deb_path" > "${deb_path}.sha256"
+sha256sum "$deb_path" > "$sha_path"
 
 echo "Package:     $deb_path"
 echo "Name:        $pkg_name"
 echo "Architecture: $pkg_arch"
 echo "Desktop Exec: $(printf '%s\n' "$desktop_entry" | grep -E '^Exec=')"
-echo "Checksum:    ${deb_path}.sha256"
+echo "Checksum:    $sha_path"
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
-	echo "deb=$deb_path" >> "$GITHUB_OUTPUT"
-	echo "sha256=${deb_path}.sha256" >> "$GITHUB_OUTPUT"
+	# Use workspace-relative paths. upload-artifact rejects ".." segments,
+	# and gh release upload runs from the workspace root.
+	echo "deb=${deb_path#"$ROOT_DIR"/}" >> "$GITHUB_OUTPUT"
+	echo "sha256=${sha_path#"$ROOT_DIR"/}" >> "$GITHUB_OUTPUT"
 fi
