@@ -54,7 +54,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Latest upstream tag: $tag"
 
-      - name: Merge upstream tag and update UOS tag
+      - name: Build synced tree and update UOS tag
         id: sync
         env:
           UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
@@ -66,38 +66,45 @@ jobs:
           git fetch origin "$FORK_BRANCH" --tags
           git checkout -B "$FORK_BRANCH" "origin/$FORK_BRANCH"
 
-          # Keep the custom UOS CI files by merging the upstream release tag
-          # into the fork branch instead of hard-resetting to upstream.
           git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" \
             "+refs/tags/${UPSTREAM_TAG}:refs/tags/upstream-${UPSTREAM_TAG}"
 
-          git merge --no-edit --no-ff "upstream-${UPSTREAM_TAG}" \
-            -m "chore: sync upstream ${UPSTREAM_TAG}"
+          # Use the upstream release tree, but keep our CI files from dev.
+          # A GitHub App without the `workflows` scope rejects any pushed ref
+          # that adds or changes .github/workflows files, including tags.
+          # Restoring the workflows from dev keeps that diff empty while
+          # still building from the upstream release source.
+          git read-tree "upstream-${UPSTREAM_TAG}"
+          git rm -r --cached --quiet .github/workflows || true
+          git checkout "origin/$FORK_BRANCH" -- \
+            .github/workflows \
+            .github/scripts/build_uos_arm.sh \
+            .github/scripts/retry.sh
 
-          # Do not push dev: upstream releases may add workflow files, and
-          # GITHUB_TOKEN cannot push workflow changes. The tag carries the
-          # merged tree, which is enough for the build workflow.
+          sync_tree="$(git write-tree)"
+          sync_commit="$(git commit-tree "$sync_tree" \
+            -p "origin/$FORK_BRANCH" \
+            -m "chore: sync upstream ${UPSTREAM_TAG}")"
+
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "uos_tag=$UOS_TAG" >> "$GITHUB_OUTPUT"
 
           uos_commit="$(git rev-list -n1 "$UOS_TAG" 2>/dev/null || true)"
-          dev_commit="$(git rev-parse HEAD)"
-
-          if [ "$uos_commit" = "$dev_commit" ]; then
+          if [ "$uos_commit" = "$sync_commit" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "$UOS_TAG already points at $dev_commit; nothing to build"
+            echo "$UOS_TAG already points at $sync_commit; nothing to build"
             exit 0
           fi
 
-          # GitHub release assets are uploaded with --clobber, so moving the
-          # UOS tag to the synced commit simply rebuilds/updates that release.
+          # Release assets are uploaded with --clobber, so moving the UOS tag
+          # to a new synced commit rebuilds/updates that release.
           git tag -d "$UOS_TAG" >/dev/null 2>&1 || true
-          git tag -a "$UOS_TAG" -m "UOS 1070 arm64 build from ${UPSTREAM_TAG}"
+          git tag -a "$UOS_TAG" -m "UOS 1070 arm64 build from ${UPSTREAM_TAG}" "$sync_commit"
           git push origin ":$UOS_TAG" >/dev/null 2>&1 || true
           git push origin "$UOS_TAG"
 
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "Created $UOS_TAG at $dev_commit from ${UPSTREAM_TAG}"
+          echo "Created $UOS_TAG at $sync_commit from ${UPSTREAM_TAG}"
 
       - name: Dispatch UOS ARM64 build
         if: steps.sync.outputs.changed == 'true'
