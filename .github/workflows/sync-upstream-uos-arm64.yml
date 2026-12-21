@@ -9,9 +9,6 @@ on:
 permissions:
   contents: write
   actions: write
-  # Upstream releases may add/update workflow files. GITHUB_TOKEN needs the
-# workflows scope to push those files to the fork branch.
-workflows: write
 
 concurrency:
   group: sync-upstream-uos-arm64
@@ -74,15 +71,12 @@ jobs:
           git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" \
             "+refs/tags/${UPSTREAM_TAG}:refs/tags/upstream-${UPSTREAM_TAG}"
 
-          before="$(git rev-parse HEAD)"
           git merge --no-edit --no-ff "upstream-${UPSTREAM_TAG}" \
             -m "chore: sync upstream ${UPSTREAM_TAG}"
-          after="$(git rev-parse HEAD)"
 
-          if [ "$before" != "$after" ]; then
-            git push origin "$FORK_BRANCH"
-          fi
-
+          # Do not push dev: upstream releases may add workflow files, and
+          # GITHUB_TOKEN cannot push workflow changes. The tag carries the
+          # merged tree, which is enough for the build workflow.
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "uos_tag=$UOS_TAG" >> "$GITHUB_OUTPUT"
 
