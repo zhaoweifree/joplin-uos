@@ -9,6 +9,9 @@ on:
 permissions:
   contents: write
   actions: write
+  # Upstream releases may add/update workflow files. GITHUB_TOKEN needs the
+# workflows scope to push those files to the fork branch.
+workflows: write
 
 concurrency:
   group: sync-upstream-uos-arm64
