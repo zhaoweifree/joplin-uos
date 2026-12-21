@@ -7,7 +7,6 @@ import markdownUtils from '../markdownUtils';
 import { _ } from '../locale';
 import Database from '../database';
 import ItemChange from './ItemChange';
-import ConflictNoteState from './ConflictNoteState';
 import ShareService from '../services/share/ShareService';
 import type EncryptionService from '../services/e2ee/EncryptionService';
 import type RevisionService from '../services/RevisionService';
@@ -16,7 +15,7 @@ import checkPlaintextUploadConfirmed, { PlaintextUploadConfirmations } from './u
 import { getEncryptionEnabled } from '../services/synchronizer/syncInfoUtils';
 import JoplinError from '../JoplinError';
 import { LoadOptions, SaveOptions } from './utils/types';
-import { State as ShareState } from '../services/share/reducer';
+import { State as ShareState, ShareUserStatus } from '../services/share/reducer';
 import { checkIfItemCanBeAddedToFolder, checkIfItemCanBeChanged, checkIfItemsCanBeChanged, needsShareReadOnlyChecks } from './utils/readOnly';
 import { checkObjectHasProperties } from '@joplin/utils/object';
 
@@ -24,6 +23,7 @@ const { sprintf } = require('sprintf-js');
 import moment = require('moment');
 import { ErrorCode } from '../errors';
 import mustConfirmPlaintextUploads from '../services/synchronizer/utils/mustConfirmPlaintextUploads';
+import { unique } from '../ArrayUtils';
 
 export interface ItemsThatNeedDecryptionResult {
 	hasMore: boolean;
@@ -342,14 +342,12 @@ export default class BaseItem extends BaseModel {
 		let trackDeleted = true;
 		if (options && options.trackDeleted !== null && options.trackDeleted !== undefined) trackDeleted = options.trackDeleted;
 
-		let conflictNoteIds: string[] = [];
 		const syncIneligibleConflictNoteIds = new Set<string>();
 		if (this.modelType() === BaseModel.TYPE_NOTE) {
 			const conflictNotes = await this.db().selectAll(`SELECT id, conflict_original_id, share_id FROM notes WHERE id IN (${this.escapeIdsForSql(ids)}) AND is_conflict = 1`);
-			conflictNoteIds = conflictNotes.map((n: NoteEntity) => {
+			for (const n of conflictNotes as NoteEntity[]) {
 				if (!n.conflict_original_id || n.share_id) syncIneligibleConflictNoteIds.add(n.id);
-				return n.id;
-			});
+			}
 		}
 
 		if (needsShareReadOnlyChecks(this.modelType(), options.changeSource, this.syncShareCache, options.disableReadOnlyCheck)) {
@@ -358,9 +356,6 @@ export default class BaseItem extends BaseModel {
 		}
 
 		await super.batchDelete(ids, options);
-
-		// The conflict state is only useful while its conflict note exists
-		await ConflictNoteState.deleteByNoteIds(conflictNoteIds);
 
 		if (trackDeleted) {
 			const syncTargetIds = Setting.enumOptionValues('sync.target');
@@ -1165,6 +1160,42 @@ export default class BaseItem extends BaseModel {
 
 	public static async forceSyncAll() {
 		await this.db().exec('UPDATE sync_items SET force_sync = 1');
+	}
+
+	private static getSharesExcludedFromReEncryption_() {
+		if (!this.syncShareCache) return [];
+
+		const readOnlyShareIds = this.syncShareCache.shareInvitations
+			.filter(s => !s.can_write && s.status === ShareUserStatus.Accepted && !!s.share?.id)
+			.map(s => s.share.id);
+		const plaintextShareIds = this.syncShareCache.shares
+			.filter(s => !s.master_key_id && !!s.id)
+			.map(s => s.id);
+		return unique([...readOnlyShareIds, ...plaintextShareIds]);
+	}
+
+	// Like forceSyncAll, but excludes readonly items and those that would be uploaded as plaintext
+	public static async forceSyncAllForReEncryption() {
+		const excludedShareIds = this.getSharesExcludedFromReEncryption_();
+		const excludedSharePlaceholderSql = excludedShareIds
+			.map(() => '?')
+			.join(',');
+
+		const inShares = `share_id IN (${excludedSharePlaceholderSql})`;
+		await this.db().exec(`
+			UPDATE sync_items
+				SET force_sync = 1
+				WHERE item_id NOT IN (
+					-- Items in excluded shared folders
+					SELECT id FROM notes WHERE ${inShares}
+					UNION SELECT id FROM folders WHERE ${inShares}
+					UNION SELECT id FROM resources WHERE ${inShares}
+					-- Published items
+					UNION SELECT id FROM notes WHERE is_shared = 1
+					UNION SELECT id FROM folders WHERE is_shared = 1
+					UNION SELECT id FROM resources WHERE is_shared = 1
+				)
+		`, [...excludedShareIds, ...excludedShareIds, ...excludedShareIds]);
 	}
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any -- save() accepts any BaseItemEntity subclass plus disable-readonly options; subclasses override with stricter per-entity types

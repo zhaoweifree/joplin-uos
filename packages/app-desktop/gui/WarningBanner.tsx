@@ -21,8 +21,10 @@ import { NoteLockMigrationStatus } from '@joplin/lib/reducer';
 import { confirmAndSkipNoteLockKeyMigration, notMigratedMessage, withSkippedCount } from '@joplin/lib/services/noteLock/NoteLockKeyMigration';
 import shouldShowMissingPasswordWarning from '@joplin/lib/components/shared/config/shouldShowMissingPasswordWarning';
 import { connect } from 'react-redux';
-import { onAllowUnencryptedUploads, onKeepHeldBackChanges, plaintextUploadBannerMessage } from '@joplin/lib/services/synchronizer/utils/plaintextUploadHeldBackItems';
+import { onAllowUnencryptedUploads, onKeepHeldBackChanges, plaintextUploadBannerMessage, PlaintextUploadHeldBackCauses } from '@joplin/lib/services/synchronizer/utils/plaintextUploadHeldBackItems';
 import { reg } from '@joplin/lib/registry';
+import { dismissPluginSecurityNotice, openPluginSecurityNoticeIssues, pluginSecurityNoticeMessage } from '@joplin/lib/services/plugins/pluginSecurityIssues';
+import { PluginSecurityNotice } from '@joplin/lib/services/plugins/utils/securityIssues';
 
 const logger = Logger.create('WarningBanner');
 
@@ -38,6 +40,7 @@ interface Props {
 	shareInvitations: ShareInvitation[];
 	hasDisabledSyncItems: boolean;
 	plaintextUploadHeldBackItemIds: string[];
+	plaintextUploadHeldBackCauses: PlaintextUploadHeldBackCauses;
 	showUnknownKeyFormatMessage: boolean;
 	showMissingMasterKeyMessage: boolean;
 	noteLockBulkChangeRunning: boolean;
@@ -49,6 +52,8 @@ interface Props {
 	shouldSwitchToAppleSiliconVersion: boolean;
 	showInvalidJoplinCloudCredential: boolean;
 	showReEnableEncryptionBanner: boolean;
+	pluginSecurityNotice: PluginSecurityNotice;
+	pluginSecurityNoticeNeedsRestart: boolean;
 	onShow: ()=> void;
 	onHide: ()=> void;
 	height: number;
@@ -137,6 +142,11 @@ const WarningBanner: React.FC<Props> = props => {
 		await restart();
 	};
 
+	const onRestart = async () => {
+		await Setting.saveAll();
+		await restart();
+	};
+
 	const onDisableSafeModeAndRestart = async () => {
 		Setting.setValue('isSafeMode', false);
 		await Setting.saveAll();
@@ -162,6 +172,14 @@ const WarningBanner: React.FC<Props> = props => {
 			_('Disable safe mode and restart'),
 			onDisableSafeModeAndRestart,
 		);
+	} else if (Object.keys(props.pluginSecurityNotice).length) {
+		const message = pluginSecurityNoticeMessage(props.pluginSecurityNotice, props.pluginSecurityNoticeNeedsRestart);
+		const onDetails = () => openPluginSecurityNoticeIssues(props.pluginSecurityNotice);
+		if (props.pluginSecurityNoticeNeedsRestart) {
+			msg = renderNotificationMessage(message, _('Details'), onDetails, _('Restart now'), onRestart);
+		} else {
+			msg = renderNotificationMessage(message, _('Details'), onDetails, _('Dismiss'), dismissPluginSecurityNotice);
+		}
 	} else if (props.hasMissingSyncCredentials) {
 		msg = renderNotificationMessage(
 			_('The synchronisation password is missing.'),
@@ -172,7 +190,7 @@ const WarningBanner: React.FC<Props> = props => {
 		msg = renderNotificationMessage(_('Applying note lock changes. Please wait…'));
 	} else if (props.noteLockMigrationStatus?.running) {
 		msg = renderNotificationMessage(_('Re-encrypting your locked notes with the synced key. Migration is in progress...'));
-	} else if (props.noteLockMigrationStatus?.failed || props.noteLockMigrationStatus?.awaitingDecryption) {
+	} else if (props.noteLockMigrationStatus?.failed || props.noteLockMigrationStatus?.awaitingDecryption || props.noteLockMigrationStatus?.failedRevisions) {
 		msg = renderNotificationMessage(
 			notMigratedMessage(props.noteLockMigrationStatus),
 			_('Retry'),
@@ -218,11 +236,11 @@ const WarningBanner: React.FC<Props> = props => {
 		);
 	} else if (props.plaintextUploadHeldBackItemIds.length) {
 		msg = renderNotificationMessage(
-			plaintextUploadBannerMessage(props.plaintextUploadHeldBackItemIds.length),
+			plaintextUploadBannerMessage(props.plaintextUploadHeldBackItemIds.length, props.plaintextUploadHeldBackCauses),
 			_('Allow on this device'),
-			() => void onAllowUnencryptedUploads(),
+			() => void onAllowUnencryptedUploads(props.plaintextUploadHeldBackCauses),
 			_('Don\'t upload'),
-			() => void onKeepHeldBackChanges(props.plaintextUploadHeldBackItemIds, props.dispatch),
+			() => void onKeepHeldBackChanges(props.plaintextUploadHeldBackItemIds, props.plaintextUploadHeldBackCauses, props.dispatch),
 		);
 	} else if (props.hasDisabledEncryptionItems) {
 		msg = renderNotificationMessage(
@@ -364,6 +382,7 @@ const mapStateToProps = (state: AppState) => {
 	return {
 		hasDisabledSyncItems: state.hasDisabledSyncItems,
 		plaintextUploadHeldBackItemIds: state.plaintextUploadHeldBackItemIds,
+		plaintextUploadHeldBackCauses: state.plaintextUploadHeldBackCauses,
 		hasDisabledEncryptionItems: state.hasDisabledEncryptionItems,
 		showMissingMasterKeyMessage: showMissingMasterKeyMessage(syncInfo, state.notLoadedMasterKeys),
 		showUnknownKeyFormatMessage: showUnknownKeyFormatBanner(syncInfo),
@@ -383,6 +402,8 @@ const mapStateToProps = (state: AppState) => {
 		showInvalidJoplinCloudCredential: state.settings['sync.target'] === 10 && state.mustAuthenticate,
 		showReEnableEncryptionBanner: syncInfo.e2ee && state.mustResolveE2eeEnabledConflict,
 		shouldSwitchToAppleSiliconVersion: shim.isAppleSilicon() && shim.isMac() && process.arch !== 'arm64',
+		pluginSecurityNotice: state.settings['plugins.securityNotice'] ?? {},
+		pluginSecurityNoticeNeedsRestart: Object.keys(state.settings['plugins.securityNotice'] ?? {}).some(id => !!state.pluginService.plugins[id]),
 	};
 };
 

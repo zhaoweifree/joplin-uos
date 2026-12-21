@@ -8,6 +8,7 @@ import { AppType, SettingItemSubType, SettingItemType, SettingStorage, SyncStart
 import { defaultListColumns } from '../../services/plugins/api/noteListType';
 import type { PluginSettings } from '../../services/plugins/PluginService';
 import type { BlockedPluginVersions } from '../../services/plugins/utils/blockedVersions';
+import type { PluginSecurityIssues, PluginSecurityIssueStates, PluginSecurityNotice } from '../../services/plugins/utils/securityIssues';
 import type { PublicPrivateKeyPair } from '../../services/e2ee/ppk/ppk';
 import type { NoteLockKeyConflict } from '../../services/synchronizer/syncInfoUtils';
 import { EmptyObject } from '@joplin/utils/types';
@@ -1473,6 +1474,27 @@ const builtInMetadata = (Setting: typeof SettingType) => {
 			appTypes: [AppType.Desktop, AppType.Mobile],
 		},
 
+		'plugins.securityIssues': {
+			value: {} as PluginSecurityIssues,
+			type: SettingItemType.Object,
+			public: false,
+			appTypes: [AppType.Desktop, AppType.Mobile],
+		},
+
+		'plugins.securityIssueStates': {
+			value: {} as PluginSecurityIssueStates,
+			type: SettingItemType.Object,
+			public: false,
+			appTypes: [AppType.Desktop, AppType.Mobile],
+		},
+
+		'plugins.securityNotice': {
+			value: {} as PluginSecurityNotice,
+			type: SettingItemType.Object,
+			public: false,
+			appTypes: [AppType.Desktop, AppType.Mobile],
+		},
+
 		'plugins.blockedRestartNotice': {
 			value: [] as string[],
 			type: SettingItemType.Array,
@@ -1666,7 +1688,7 @@ const builtInMetadata = (Setting: typeof SettingType) => {
 			public: true,
 			storage: SettingStorage.File,
 			section: 'sync',
-			label: () => _('Allow publishing with end-to-end encryption on'),
+			label: () => _('Allow unencrypted uploads when end-to-end encryption is on'),
 			description: () => _('Published notes and their attachments are uploaded without encryption. Also needed to edit notebooks shared by users who don\'t use encryption.'),
 			show: settings => {
 				if (settings['encryption.allowUnencryptedUploads']) return true;
@@ -2438,6 +2460,13 @@ const builtInMetadata = (Setting: typeof SettingType) => {
 			public: false,
 		},
 
+		// Set once a migration re-encrypts something to the parked key, so a sync keeps that key until the migration ends.
+		'noteLock.parkedKeyUsed': {
+			value: false,
+			type: SettingItemType.Bool,
+			public: false,
+		},
+
 		'featureFlag.autoUpdaterServiceEnabled': {
 			value: false,
 			type: SettingItemType.Bool,
@@ -2465,15 +2494,17 @@ const builtInMetadata = (Setting: typeof SettingType) => {
 			advanced: true,
 		},
 
-		// Controls the new conflict resolution UI. It is hidden and turned off by
-		// default so the feature can be developed over multiple releases without
-		// affecting users. Make it public and enable it by default once it is ready.
 		'featureFlag.conflictResolution': {
 			value: false,
 			type: SettingItemType.Bool,
-			public: false,
+			public: true,
 			storage: SettingStorage.File,
+			appTypes: [AppType.Desktop],
+			label: () => _('Enable conflict resolution UI'),
+			description: () => _('Show a view to review and merge the two versions of a conflicted note.'),
+			section: 'general',
 			isGlobal: true,
+			advanced: true,
 		},
 
 		// 'featureFlag.syncAccurateTimestamps': {

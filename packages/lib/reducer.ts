@@ -30,6 +30,7 @@ import { unique } from './array';
 import fastDeepEqual = require('fast-deep-equal');
 import { ALL_NOTES_FILTER_ID } from './reserved-ids';
 import ItemChange from './models/ItemChange';
+import { PlaintextUploadHeldBackCauses } from './services/synchronizer/utils/plaintextUploadHeldBackItems';
 const { createSelectorCreator, defaultMemoize } = require('reselect');
 const { createCachedSelector } = require('re-reselect');
 
@@ -96,6 +97,7 @@ export interface NoteLockMigrationStatus {
 	failed: number;
 	skipped: number;
 	awaitingDecryption: number;
+	failedRevisions: number;
 }
 
 export type HighlightedWord = ComplexTerm|string;
@@ -188,6 +190,7 @@ export interface State extends WindowState {
 	hasDisabledSyncItems: boolean;
 	// Held-back items that the user hasn't chosen to keep on this device
 	plaintextUploadHeldBackItemIds: string[];
+	plaintextUploadHeldBackCauses: PlaintextUploadHeldBackCauses;
 	hasDisabledEncryptionItems: boolean;
 	customViewerCss: string;
 	customChromeCssPaths: string[];
@@ -202,6 +205,7 @@ export interface State extends WindowState {
 	hasEncryptedItems: boolean;
 	noteLockSessionUnlocked: boolean;
 	noteLockBulkChangeRunning: boolean;
+	noteLockBackupExportRunning: boolean;
 	noteLockMigrationStatus: NoteLockMigrationStatus|null;
 	needApiAuth: boolean;
 	profileConfig: ProfileConfig;
@@ -248,6 +252,7 @@ export const defaultState: State = {
 	biometricsDone: false,
 	hasDisabledSyncItems: false,
 	plaintextUploadHeldBackItemIds: [],
+	plaintextUploadHeldBackCauses: { published: false, unencryptedShare: false, unknownShare: false, shareRootTitle: '' },
 	hasDisabledEncryptionItems: false,
 	customViewerCss: '',
 	customChromeCssPaths: [],
@@ -279,6 +284,7 @@ export const defaultState: State = {
 	hasEncryptedItems: false,
 	noteLockSessionUnlocked: false,
 	noteLockBulkChangeRunning: false,
+	noteLockBackupExportRunning: false,
 	noteLockMigrationStatus: null,
 	needApiAuth: false,
 	profileConfig: null,
@@ -1594,6 +1600,7 @@ const reducer = produce((draft: Draft<State> = defaultState, action: any) => {
 
 		case 'SYNC_PLAINTEXT_UPLOAD_HELD_BACK_ITEMS_SET':
 			draft.plaintextUploadHeldBackItemIds = action.itemIds;
+			draft.plaintextUploadHeldBackCauses = action.causes;
 			break;
 
 		case 'ENCRYPTION_HAS_DISABLED_ITEMS':
@@ -1606,6 +1613,10 @@ const reducer = produce((draft: Draft<State> = defaultState, action: any) => {
 
 		case 'NOTE_LOCK_BULK_CHANGE_RUNNING_SET':
 			draft.noteLockBulkChangeRunning = action.value;
+			break;
+
+		case 'NOTE_LOCK_BACKUP_EXPORT_RUNNING_SET':
+			draft.noteLockBackupExportRunning = action.value;
 			break;
 
 		case 'NOTE_LOCK_MIGRATION_STATUS_SET':
