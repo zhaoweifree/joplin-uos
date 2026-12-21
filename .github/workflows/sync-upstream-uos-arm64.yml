@@ -89,21 +89,16 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "uos_tag=$UOS_TAG" >> "$GITHUB_OUTPUT"
 
-          # commit-tree embeds a timestamp, so its SHA changes on every run.
-          # Compare the source tree instead to avoid rebuilding an unchanged
-          # upstream release every time the scheduled workflow runs.
-          uos_tree="$(git rev-parse "$UOS_TAG^{tree}" 2>/dev/null || true)"
-          if [ "$uos_tree" = "$sync_tree" ]; then
+          # Never move an existing version tag: deleting it makes GitHub turn
+          # the published release into a draft with an untagged-... URL.
+          # A new upstream version creates a new tag and a new release.
+          if git rev-parse -q --verify "refs/tags/$UOS_TAG" >/dev/null; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "$UOS_TAG already has tree $sync_tree; nothing to build"
+            echo "$UOS_TAG already exists; keeping its published release intact"
             exit 0
           fi
 
-          # Release assets are uploaded with --clobber, so moving the UOS tag
-          # to a new synced commit rebuilds/updates that release.
-          git tag -d "$UOS_TAG" >/dev/null 2>&1 || true
           git tag -a "$UOS_TAG" -m "UOS 1070 arm64 build from ${UPSTREAM_TAG}" "$sync_commit"
-          git push origin ":$UOS_TAG" >/dev/null 2>&1 || true
           git push origin "$UOS_TAG"
 
           echo "changed=true" >> "$GITHUB_OUTPUT"
