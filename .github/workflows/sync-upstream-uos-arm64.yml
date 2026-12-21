@@ -89,10 +89,13 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "uos_tag=$UOS_TAG" >> "$GITHUB_OUTPUT"
 
-          uos_commit="$(git rev-list -n1 "$UOS_TAG" 2>/dev/null || true)"
-          if [ "$uos_commit" = "$sync_commit" ]; then
+          # commit-tree embeds a timestamp, so its SHA changes on every run.
+          # Compare the source tree instead to avoid rebuilding an unchanged
+          # upstream release every time the scheduled workflow runs.
+          uos_tree="$(git rev-parse "$UOS_TAG^{tree}" 2>/dev/null || true)"
+          if [ "$uos_tree" = "$sync_tree" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "$UOS_TAG already points at $sync_commit; nothing to build"
+            echo "$UOS_TAG already has tree $sync_tree; nothing to build"
             exit 0
           fi
 
